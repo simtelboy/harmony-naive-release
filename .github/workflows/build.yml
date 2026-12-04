@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: '41 4 * * *'
   workflow_dispatch:
+    inputs:
+      build_mode:
+        description: 'Build mode (release / debug)'
+        type: choice
+        options: [release, debug]
+        default: release
 
 permissions:
   contents: write
@@ -58,7 +64,7 @@ jobs:
         working-directory: src
         run: |
           set -eu
-          hvigorw assembleHap --mode module -p product=default -p buildMode=release --no-daemon --stacktrace
+          hvigorw assembleHap --mode module -p product=default -p buildMode=${{ inputs.build_mode || 'release' }} --no-daemon --stacktrace
           mkdir -p dist
           find . -type f -name '*.hap' -path '*/outputs/*' -not -path './oh_modules/*' -exec cp -v {} dist/ \;
           test -n "$(find dist -type f -name '*.hap' -print -quit)"
