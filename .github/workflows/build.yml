@@ -69,6 +69,21 @@ jobs:
           find . -type f -name '*.hap' -path '*/outputs/*' -not -path './oh_modules/*' -exec cp -v {} dist/ \;
           test -n "$(find dist -type f -name '*.hap' -print -quit)"
 
+      - name: Build unsigned APP
+        working-directory: src
+        run: |
+          set -eu
+          hvigorw assembleApp --mode project -p product=default -p buildMode=${{ inputs.build_mode || 'release' }} --no-daemon --stacktrace
+          find . -type f -name '*-unsigned.app' -path '*/outputs/*' -not -path './oh_modules/*' -exec ls -l {} \;
+
+      - name: Upload unsigned APP
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-unsigned
+          path: src/build/outputs/default/*-unsigned.app
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Sign HAP
         working-directory: src
         shell: bash
