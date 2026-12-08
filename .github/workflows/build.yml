@@ -6,20 +6,42 @@ on:
   workflow_dispatch:
     inputs:
       build_mode:
-        description: 'Build mode (release / debug)'
+        description: 'Build mode (release / debug / both)'
         type: choice
-        options: [release, debug]
+        options: [release, debug, both]
         default: release
 
 permissions:
   contents: write
 
 concurrency:
-  group: harmony-release
+  group: harmony-release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set.outputs.matrix }}
+    steps:
+      - id: set
+        shell: bash
+        run: |
+          MODE="${{ inputs.build_mode }}"
+          if [ -z "$MODE" ]; then MODE=release; fi
+          case "$MODE" in
+            both)  echo 'matrix=["release","debug"]' >> "$GITHUB_OUTPUT" ;;
+            debug) echo 'matrix=["debug"]' >> "$GITHUB_OUTPUT" ;;
+            *)     echo 'matrix=["release"]' >> "$GITHUB_OUTPUT" ;;
+          esac
+
   build:
+    needs: prepare
+    name: Build ${{ matrix.mode }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     container:
@@ -64,7 +86,7 @@ jobs:
         working-directory: src
         run: |
           set -eu
-          hvigorw assembleHap --mode module -p product=default -p buildMode=${{ inputs.build_mode || 'release' }} --no-daemon --stacktrace
+          hvigorw assembleHap --mode module -p product=default -p buildMode=${{ matrix.mode }} --no-daemon --stacktrace
           mkdir -p dist
           find . -type f -name '*.hap' -path '*/outputs/*' -not -path './oh_modules/*' -exec cp -v {} dist/ \;
           test -n "$(find dist -type f -name '*.hap' -print -quit)"
@@ -73,18 +95,28 @@ jobs:
         working-directory: src
         run: |
           set -eu
-          hvigorw assembleApp --mode project -p product=default -p buildMode=${{ inputs.build_mode || 'release' }} --no-daemon --stacktrace
+          hvigorw assembleApp --mode project -p product=default -p buildMode=${{ matrix.mode }} --no-daemon --stacktrace
           find . -type f -name '*-unsigned.app' -path '*/outputs/*' -not -path './oh_modules/*' -exec ls -l {} \;
 
       - name: Upload unsigned APP
         uses: actions/upload-artifact@v4
         with:
-          name: app-unsigned
+          name: app-unsigned-${{ matrix.mode }}
           path: src/build/outputs/default/*-unsigned.app
           if-no-files-found: error
           retention-days: 14
 
-      - name: Sign HAP
+      - name: Upload unsigned debug HAP
+        if: matrix.mode == 'debug'
+        uses: actions/upload-artifact@v4
+        with:
+          name: harmony-debug-unsigned-hap
+          path: src/dist/*.hap
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Sign release HAP
+        if: matrix.mode == 'release'
         working-directory: src
         shell: bash
         env:
@@ -120,7 +152,17 @@ jobs:
           rm -rf /tmp/materials
           test -n "$(find dist -name '*-signed.hap' -print -quit)"
 
+      - name: Upload signed release HAP
+        if: matrix.mode == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: harmony-release-signed-hap
+          path: src/dist/*-signed.hap
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Publish release
+        if: matrix.mode == 'release'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
